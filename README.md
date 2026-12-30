@@ -1,5 +1,21 @@
 # Windows Tools RS
 
+
+<p align="center">
+  <a href="https://github.com/diogomcasado/windows_tools_rs/releases/latest">
+    <img alt="Latest version" src="https://img.shields.io/github/v/release/diogomcasado/windows_tools_rs?label=download&labelColor=232326&color=ff6a1a">
+  </a>
+  <a href="https://www.codefactor.io/repository/github/diogomcasado/windows_tools_rs">
+    <img alt="CodeFactor" src="https://www.codefactor.io/repository/github/diogomcasado/windows_tools_rs/badge">
+  </a>
+  <img alt="Latest commit" src="https://img.shields.io/github/last-commit/diogomcasado/windows_tools_rs">
+  <img alt="Downloads" src="https://img.shields.io/github/downloads/diogomcasado/windows_tools_rs/total">
+  <a href="https://github.com/diogomcasado/windows_tools_rs/network/updates">
+  <img src="https://shieldcn.dev/github/dependabot/diogomcasado/windows_tools_rs.svg" alt="Dependabot">
+  </a>
+</p>
+
+
 An updated version of [windows_tools](https://github.com/diogomcasado/windows_tools) a tool for Windows 10 and 11 that runs the built-in repair, cleanup and network commands with one click and shows their output live. Written in Rust with [egui](https://github.com/emilk/egui).
 
 ![Windows Tools](docs/screenshot.png)
