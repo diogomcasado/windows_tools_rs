@@ -1,6 +1,6 @@
 # Windows Tools
 
-A small app for Windows 10 and 11 that runs the built-in repair, cleanup and network commands with one click and shows their output live. Written in Rust with [egui](https://github.com/emilk/egui).
+An updated version of [windows_tools](https://github.com/diogomcasado/windows_tools) a tool for Windows 10 and 11 that runs the built-in repair, cleanup and network commands with one click and shows their output live. Written in Rust with [egui](https://github.com/emilk/egui).
 
 ![Windows Tools](docs/screenshot.png)
 
