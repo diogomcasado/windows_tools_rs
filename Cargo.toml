@@ -8,7 +8,7 @@ description = "Windows 10/11 maintenance tools with a graphical interface"
 [dependencies]
 eframe = "0.38.1"
 # Same version egui already uses, so it adds no extra copy to the build.
-windows = { version = "0.62.2", features = [
+windows = { version = "0.101.0", features = [
     "Win32_Graphics_Dxgi",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
