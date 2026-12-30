@@ -1,0 +1,33 @@
+[package]
+name = "windows_tools"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Windows 10/11 maintenance tools with a graphical interface"
+
+[dependencies]
+eframe = "0.38.1"
+# Same version egui already uses, so it adds no extra copy to the build.
+windows = { version = "0.62.2", features = [
+    "Win32_Graphics_Dxgi",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_System_SystemInformation",
+    "Win32_System_TpmBaseServices",
+] }
+windows-sys = { version = "0.101.0", features = ["Win32_Globalization", "Win32_UI_Shell"] }
+winreg = "0.56.0"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# The binary embeds the administrator manifest, so its (empty) test harness
+# would need elevation to run. The tests live in the library.
+[[bin]]
+name = "windows_tools"
+path = "src/main.rs"
+test = false
+

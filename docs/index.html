@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Windows Tools: Windows maintenance commands as buttons</title>
+  <meta name="description" content="A small, open source app for Windows 10 and 11 that runs the built-in repair, cleanup and network commands for you and shows their output live.">
+  <meta name="color-scheme" content="light dark">
+  <meta property="og:title" content="Windows Tools">
+  <meta property="og:description" content="Windows maintenance commands as buttons, with live output. Free and open source.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-header wrap">
+    <a class="brand" href="./"><img src="icon.svg" alt="" width="28" height="28">Windows Tools</a>
+    <nav aria-label="Main">
+      <a href="#tools">Tools</a>
+      <a href="#before">Before you run it</a>
+      <a href="https://github.com/diogomcasado/windows_tools_rs">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap">
+      <div class="hero-text">
+        <h1>The Windows repair commands, as buttons</h1>
+        <p class="lead">Windows Tools runs the maintenance commands already built into Windows 10 and 11, and shows you what they print while they work.</p>
+        <p class="actions">
+          <a class="button" href="https://github.com/diogomcasado/windows_tools_rs/releases/latest">Download for Windows</a>
+          <a class="text-link" href="https://github.com/diogomcasado/windows_tools_rs">Read the code</a>
+        </p>
+        <p class="note">Free and open source. One 64-bit .exe, nothing to install.</p>
+      </div>
+      <img class="shot" src="screenshot.png" width="940" height="771"
+           alt="The Windows Tools window. System details are at the top, the tools are buttons on the left, and the command output goes in the panel on the right.">
+    </section>
+
+    <section class="tools" id="tools">
+      <div class="wrap">
+        <h2>What each button runs</h2>
+        <p class="section-intro">Most buttons run commands you could type yourself in an administrator terminal. These are the ones they use.</p>
+
+        <div class="group">
+          <h3>Repair and cleanup</h3>
+          <dl>
+            <div>
+              <dt>Repair system files</dt>
+              <dd>Finds missing or corrupted Windows files and repairs them. Takes a while.</dd>
+              <dd class="cmd"><code>sfc /scannow</code></dd>
+            </div>
+            <div>
+              <dt>Disk error checking</dt>
+              <dd>Checks the system drive. Windows offers to do it at the next restart.</dd>
+              <dd class="cmd"><code>chkdsk C: /f /r</code></dd>
+            </div>
+            <div>
+              <dt>Disk Cleanup</dt>
+              <dd>Opens the cleanup tool that comes with Windows.</dd>
+              <dd class="cmd"><code>cleanmgr</code></dd>
+            </div>
+            <div>
+              <dt>Clear temporary files</dt>
+              <dd>Empties your temporary folder and the Windows one. Files in use are skipped.</dd>
+              <dd class="cmd"><span>Done by the app, no command</span></dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="group">
+          <h3>Network</h3>
+          <dl>
+            <div>
+              <dt>Switch DNS servers</dt>
+              <dd>Cloudflare, Google or Quad9 in one click, for IPv4 and IPv6. Automatic goes back to the servers from your router.</dd>
+              <dd class="cmd"><code>netsh interface ipv4 set dnsservers …</code><code>netsh interface ipv6 set dnsservers …</code></dd>
+            </div>
+            <div>
+              <dt>Flush DNS and reset network</dt>
+              <dd>For connections that stopped working properly. Needs a restart.</dd>
+              <dd class="cmd"><code>ipconfig /flushdns</code><code>netsh winsock reset</code><code>netsh int ip reset</code></dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="group">
+          <h3>Windows settings</h3>
+          <dl>
+            <div>
+              <dt>Windows Update</dt>
+              <dd>Turns the update service off, or back on.</dd>
+              <dd class="cmd"><code>net stop wuauserv</code><code>sc config wuauserv start= disabled</code></dd>
+            </div>
+            <div>
+              <dt>Telemetry and diagnostics</dt>
+              <dd>Disables the two services that send diagnostic data, or enables them again.</dd>
+              <dd class="cmd"><code>sc config DiagTrack start= disabled</code><code>sc config dmwappushservice start= disabled</code></dd>
+            </div>
+            <div>
+              <dt>Remove the product key</dt>
+              <dd>Uninstalls the key, for example before you pass the computer on. Windows is no longer activated.</dd>
+              <dd class="cmd"><code>slmgr /upk</code></dd>
+            </div>
+          </dl>
+        </div>
+
+        <p class="also">The top of the window shows your Windows version, product key, firewall, TPM, processor, memory, graphics card and current DNS.</p>
+      </div>
+    </section>
+
+    <section class="before wrap" id="before">
+      <h2>Before you run it</h2>
+      <ul>
+        <li><strong>It asks for administrator rights.</strong> Windows requires them to repair system files and to change services or network settings.</li>
+        <li><strong>SmartScreen may show a warning.</strong> The .exe is not signed. If you would rather not trust it, build it from the code.</li>
+        <li><strong>Turning Windows Update off also stops security updates.</strong> Turn it back on when you are done.</li>
+        <li><strong>Resetting the network can clear custom settings.</strong> Write down any fixed IP address first. The app asks you to confirm.</li>
+      </ul>
+    </section>
+
+    <section class="build wrap">
+      <h2>Build it yourself</h2>
+      <p>The app is written in Rust. With the Rust toolchain installed, run this in the project folder:</p>
+      <pre><code>cargo build --release</code></pre>
+      <p>The program is then in <code>target\release\windows_tools.exe</code>.</p>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <p>Released under the <a href="https://www.gnu.org/licenses/gpl-3.0.html">GPL 3.0 license</a>, without warranty. Not affiliated with Microsoft.</p>
+    <p><a href="https://github.com/diogomcasado/windows_tools_rs/issues">Report a problem</a></p>
+  </footer>
+</body>
+</html>
