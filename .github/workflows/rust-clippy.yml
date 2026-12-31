@@ -21,7 +21,8 @@ on:
 jobs:
   rust-clippy-analyze:
     name: Run rust-clippy analyzing
-    runs-on: ubuntu-latest
+    # The app is Windows-only (winreg, windows), so it does not compile on Linux.
+    runs-on: windows-latest
     permissions:
       contents: read
       security-events: write
@@ -42,10 +43,12 @@ jobs:
         run: cargo install clippy-sarif sarif-fmt
 
       - name: Run rust-clippy
-        run:
-          cargo clippy
-          --all-features
-          --message-format=json | clippy-sarif | tee rust-clippy-results.sarif | sarif-fmt
+        shell: bash
+        # sed turns src\\file.rs into src/file.rs, so GitHub can match alerts to files.
+        run: |
+          cargo clippy --all-features --message-format=json |
+            sed -E ':a; s/("file_name":"[^"\\]*)\\\\/\1\//; ta' |
+            clippy-sarif | tee rust-clippy-results.sarif | sarif-fmt
         continue-on-error: true
 
       - name: Upload analysis results to GitHub
