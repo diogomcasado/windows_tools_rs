@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::dns::{self, DnsChoice};
 use crate::runner::{self, Logger};
+use crate::system;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
@@ -104,7 +105,7 @@ impl Action {
             }
             Action::DiskCleanup => "Opens the Windows Disk Cleanup tool.",
             Action::ClearTemp => {
-                "Deletes the contents of the user and Windows temporary folders. Files in use are skipped."
+                "Deletes the contents of the default user and Windows temporary folders. Files in use are skipped."
             }
             Action::ResetNetwork => {
                 "Runs ipconfig /flushdns, netsh winsock reset and netsh int ip reset. Needs a restart."
@@ -175,7 +176,7 @@ impl Action {
             }
             Action::Chkdsk => {
                 let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
-                runner::run_in_console(log, &format!("chkdsk {drive} /f /r"));
+                runner::run_in_console(log, "chkdsk", &format!("{drive} /f /r"));
             }
             Action::DiskCleanup => runner::launch(log, "cleanmgr"),
             Action::ClearTemp => clear_temp_folders(log),
@@ -198,9 +199,7 @@ impl Action {
 }
 
 fn windows_dir() -> PathBuf {
-    std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+    system::windows_dir().unwrap_or_else(|_| PathBuf::from(r"C:\Windows"))
 }
 
 /// KMS client keys per edition (same table as the Python version).
@@ -221,7 +220,7 @@ const KMS_KEYS: &[(&str, &str)] = &[
 
 /// Returns the Windows caption, e.g. "Microsoft Windows 11 Pro".
 fn windows_caption(log: &Logger) -> Option<String> {
-    let output = std::process::Command::new("powershell")
+    let output = std::process::Command::new(system::program("powershell").ok()?)
         .args([
             "-NoProfile",
             "-Command",
@@ -294,49 +293,94 @@ fn activate_windows(log: &Logger) {
     log.line("Restart your computer.");
 }
 
+/// Cleans the default temporary folders of the user and of Windows.
+///
+/// TEMP and TMP only decide what to report, never what to delete: they can
+/// point anywhere, including a whole drive or a folder with documents.
 fn clear_temp_folders(log: &Logger) {
-    let mut dirs: Vec<PathBuf> = ["TEMP", "TMP"]
-        .iter()
-        .filter_map(|var| std::env::var_os(var).map(PathBuf::from))
-        .collect();
-    dirs.push(windows_dir().join("Temp"));
+    let mut folders = Vec::new();
+    for parent in [system::local_app_data(), system::windows_dir()] {
+        match parent {
+            Ok(parent) => folders.push(parent.join("Temp")),
+            Err(err) => log.line(format!("Could not find a temporary folder: {err}")),
+        }
+    }
 
-    let mut seen = HashSet::new();
     let (mut removed, mut skipped) = (0usize, 0usize);
+    for dir in &folders {
+        let (r, s) = clean_folder(log, dir);
+        removed += r;
+        skipped += s;
+    }
 
-    for dir in dirs {
-        if !dir.is_dir() {
-            continue;
-        }
-        let canonical = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
-        if !seen.insert(canonical) {
-            continue;
-        }
-
-        log.line(format!("Cleaning {}", dir.display()));
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(err) => {
-                log.line(format!("  could not read it: {err}"));
-                continue;
-            }
-        };
-        for entry in entries.flatten() {
-            let removed_ok = entry
-                .file_type()
-                .map(|ft| remove_entry(&entry.path(), ft))
-                .unwrap_or(false);
-            if removed_ok {
-                removed += 1;
-            } else {
-                skipped += 1;
-            }
-        }
+    let configured = ["TEMP", "TMP"]
+        .iter()
+        .filter_map(|var| std::env::var_os(var).map(PathBuf::from));
+    for dir in custom_temp_folders(configured, &folders) {
+        log.line(format!(
+            "Not cleaned: {} (custom temporary folder, check it yourself).",
+            dir.display()
+        ));
     }
 
     log.line(format!(
         "Done. Removed {removed} items, skipped {skipped} (in use or not allowed)."
     ));
+}
+
+/// Deletes the contents of a folder. Returns how many items were removed and
+/// skipped. A folder that is itself a link is left alone.
+fn clean_folder(log: &Logger, dir: &Path) -> (usize, usize) {
+    let (mut removed, mut skipped) = (0, 0);
+    match fs::symlink_metadata(dir) {
+        Ok(meta) if meta.is_symlink() => {
+            log.line(format!("Not cleaned: {} is a link.", dir.display()));
+            return (removed, skipped);
+        }
+        Ok(meta) if meta.is_dir() => {}
+        _ => return (removed, skipped),
+    }
+
+    log.line(format!("Cleaning {}", dir.display()));
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) => {
+            log.line(format!("  could not read it: {err}"));
+            return (removed, skipped);
+        }
+    };
+    for entry in entries.flatten() {
+        let removed_ok = entry
+            .file_type()
+            .map(|ft| remove_entry(&entry.path(), ft))
+            .unwrap_or(false);
+        if removed_ok {
+            removed += 1;
+        } else {
+            skipped += 1;
+        }
+    }
+    (removed, skipped)
+}
+
+/// The configured folders that exist and are not inside a default one.
+fn custom_temp_folders(
+    configured: impl Iterator<Item = PathBuf>,
+    defaults: &[PathBuf],
+) -> Vec<PathBuf> {
+    let defaults: Vec<PathBuf> = defaults
+        .iter()
+        .filter_map(|dir| fs::canonicalize(dir).ok())
+        .collect();
+    let mut seen = HashSet::new();
+    configured
+        .filter(|dir| {
+            // Canonical paths also resolve short names like C:\Users\LONGNA~1.
+            fs::canonicalize(dir).is_ok_and(|path| {
+                !defaults.iter().any(|default| path.starts_with(default)) && seen.insert(path)
+            })
+        })
+        .collect()
 }
 
 /// Deletes a file or a folder tree, as much of it as possible.
@@ -392,6 +436,87 @@ mod tests {
         let ft = fs::symlink_metadata(&root).unwrap().file_type();
         assert!(remove_entry(&root, ft));
         assert!(!root.exists());
+    }
+
+    /// An empty folder for one test, deleted at the end.
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("wt_{name}_{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn test_log() -> Logger {
+        Logger::new(std::sync::mpsc::channel().0, eframe::egui::Context::default())
+    }
+
+    /// Creates a junction, which unlike a symlink needs no special rights.
+    fn junction(link: &Path, target: &Path) {
+        let status = std::process::Command::new(system::program("cmd").unwrap())
+            .args(["/c", "mklink", "/J"])
+            .args([link, target])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn cleans_the_contents_and_keeps_link_targets() {
+        let root = TestDir::new("clean");
+        let (temp, documents) = (root.0.join("Temp"), root.0.join("Documents"));
+        fs::create_dir_all(temp.join("sub")).unwrap();
+        fs::create_dir(&documents).unwrap();
+        fs::write(temp.join("sub").join("a.txt"), "x").unwrap();
+        fs::write(documents.join("keep.txt"), "x").unwrap();
+        junction(&temp.join("link"), &documents);
+
+        assert_eq!(clean_folder(&test_log(), &temp), (2, 0));
+        assert!(temp.is_dir());
+        assert_eq!(fs::read_dir(&temp).unwrap().count(), 0);
+        assert!(documents.join("keep.txt").exists());
+    }
+
+    #[test]
+    fn does_not_clean_a_temp_folder_that_is_a_link() {
+        let root = TestDir::new("link");
+        let (temp, documents) = (root.0.join("Temp"), root.0.join("Documents"));
+        fs::create_dir(&documents).unwrap();
+        fs::write(documents.join("keep.txt"), "x").unwrap();
+        junction(&temp, &documents);
+
+        assert_eq!(clean_folder(&test_log(), &temp), (0, 0));
+        assert!(documents.join("keep.txt").exists());
+    }
+
+    #[test]
+    fn reports_only_custom_temp_folders() {
+        let root = TestDir::new("custom");
+        let (default, custom) = (root.0.join("Temp"), root.0.join("Other"));
+        let session = default.join("1");
+        fs::create_dir_all(&session).unwrap();
+        fs::create_dir(&custom).unwrap();
+
+        let configured = [
+            default.clone(),
+            session,
+            custom.clone(),
+            custom.clone(),
+            root.0.join("missing"),
+        ];
+        assert_eq!(
+            custom_temp_folders(configured.into_iter(), &[default]),
+            [custom]
+        );
     }
 
     #[test]

@@ -2,8 +2,11 @@
 
 use std::io::Read;
 use std::os::windows::process::CommandExt;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::Sender;
+
+use crate::system;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
@@ -48,19 +51,21 @@ impl Logger {
     }
 }
 
-/// Runs a program without a console window, streams its output to the log
-/// and waits for it to finish. Returns the exit code.
+/// Runs a Windows program without a console window, streams its output to the
+/// log and waits for it to finish. Returns the exit code.
 pub fn run(log: &Logger, program: &str, args: &[&str]) -> Option<i32> {
     log.line(format!("> {program} {}", args.join(" ")));
 
-    let mut child = match Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-    {
+    let spawned = system::program(program).and_then(|path| {
+        Command::new(path)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+    });
+    let mut child = match spawned {
         Ok(child) => child,
         Err(err) => {
             log.line(format!("Could not start {program}: {err}"));
@@ -93,23 +98,30 @@ pub fn run(log: &Logger, program: &str, args: &[&str]) -> Option<i32> {
     }
 }
 
-/// Opens a command in its own console window, for tools that ask questions
-/// (CHKDSK asks whether to schedule the check at the next restart).
-pub fn run_in_console(log: &Logger, command_line: &str) {
-    log.line(format!("> {command_line}  (in a new console window)"));
-    if let Err(err) = Command::new("cmd")
-        .raw_arg(format!("/k {command_line}"))
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-    {
+/// Opens a Windows program in its own console window, for tools that ask
+/// questions (CHKDSK asks whether to schedule the check at the next restart).
+pub fn run_in_console(log: &Logger, program: &str, args: &str) {
+    log.line(format!("> {program} {args}  (in a new console window)"));
+    let spawned = system::program("cmd").and_then(|cmd| {
+        Command::new(cmd)
+            .raw_arg(console_args(&system::program(program)?, args))
+            .creation_flags(CREATE_NEW_CONSOLE)
+            .spawn()
+    });
+    if let Err(err) = spawned {
         log.line(format!("Could not open the console: {err}"));
     }
 }
 
-/// Starts a program that has its own window and does not wait for it.
+/// cmd removes the outer quotes and keeps the ones around the program.
+fn console_args(program: &Path, args: &str) -> String {
+    format!("/k \"\"{}\" {args}\"", program.display())
+}
+
+/// Starts a Windows program that has its own window and does not wait for it.
 pub fn launch(log: &Logger, program: &str) {
     log.line(format!("> {program}"));
-    match Command::new(program).spawn() {
+    match system::program(program).and_then(|path| Command::new(path).spawn()) {
         Ok(_) => log.line(format!("{program} opened in its own window.")),
         Err(err) => log.line(format!("Could not start {program}: {err}")),
     }
@@ -292,6 +304,12 @@ mod tests {
         let text = "Verifica\u{e7}\u{e3}o 5%\rFim\r\n";
         let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
         assert_eq!(collect(&bytes), ["~Verifica\u{e7}\u{e3}o 5%", "Fim"]);
+    }
+
+    #[test]
+    fn console_command_keeps_quotes_around_the_program() {
+        let args = console_args(Path::new(r"C:\Windows\System32\chkdsk.exe"), "C: /f /r");
+        assert_eq!(args, r#"/k ""C:\Windows\System32\chkdsk.exe" C: /f /r""#);
     }
 
     #[test]
