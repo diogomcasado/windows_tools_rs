@@ -16,6 +16,8 @@ const LIVE_INFO_INTERVAL: Duration = Duration::from_secs(2);
 const ORANGE: Color32 = Color32::from_rgb(220, 120, 0);
 const RED: Color32 = Color32::from_rgb(220, 60, 60);
 const REPO_URL: &str = "https://github.com/diogomcasado/windows_tools_rs";
+/// The version in Cargo.toml.
+const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -136,6 +138,7 @@ impl App {
             ui.heading("Windows Tools");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.hyperlink_to("GitHub", REPO_URL);
+                ui.label(RichText::new(VERSION).weak());
             });
         });
         ui.add_space(4.0);
