@@ -7,7 +7,7 @@
 use std::ffi::OsString;
 use std::io;
 use std::os::windows::ffi::OsStringExt;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::SystemInformation::{
@@ -25,6 +25,22 @@ pub fn windows_dir() -> io::Result<PathBuf> {
 pub fn system_dir() -> io::Result<PathBuf> {
     // SAFETY: `read_path` passes a valid buffer and its length.
     read_path(|buf, len| unsafe { GetSystemDirectoryW(buf, len) })
+}
+
+/// The letter of the drive Windows is installed on, e.g. `C`.
+pub fn system_drive() -> io::Result<char> {
+    drive_letter(&windows_dir()?)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Windows is not on a drive letter"))
+}
+
+fn drive_letter(path: &Path) -> Option<char> {
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return None;
+    };
+    match prefix.kind() {
+        Prefix::Disk(letter) if letter.is_ascii_alphabetic() => Some(letter.into()),
+        _ => None,
+    }
 }
 
 /// The user's local application data folder, e.g. `C:\Users\me\AppData\Local`.
@@ -96,6 +112,14 @@ mod tests {
                 assert!(path.is_file(), "{}", path.display());
             }
         }
+    }
+
+    #[test]
+    fn drive_letter_accepts_only_drives() {
+        assert_eq!(drive_letter(Path::new(r"D:\Windows")), Some('D'));
+        assert_eq!(drive_letter(Path::new(r"\\server\share\Windows")), None);
+        assert_eq!(drive_letter(Path::new(r"C & calc")), None);
+        assert!(system_drive().is_ok());
     }
 
     #[test]

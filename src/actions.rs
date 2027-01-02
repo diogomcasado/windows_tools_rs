@@ -1,9 +1,11 @@
 //! The maintenance actions offered by the app.
 
 use std::collections::HashSet;
-use std::fs::{self, FileType};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::cleanup;
 use crate::dns::{self, DnsChoice};
 use crate::runner::{self, Logger};
 use crate::system;
@@ -174,10 +176,12 @@ impl Action {
             Action::SystemFileChecker => {
                 runner::run(log, "sfc", &["/scannow"]);
             }
-            Action::Chkdsk => {
-                let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
-                runner::run_in_console(log, "chkdsk", &format!("{drive} /f /r"));
-            }
+            Action::Chkdsk => match system::system_drive() {
+                Ok(drive) => {
+                    runner::run_in_console(log, "chkdsk", &format!("{drive}: /f /r"));
+                }
+                Err(err) => log.line(format!("Could not find the system drive: {err}")),
+            },
             Action::DiskCleanup => runner::launch(log, "cleanmgr"),
             Action::ClearTemp => clear_temp_folders(log),
             Action::ResetNetwork => {
@@ -331,36 +335,20 @@ fn clear_temp_folders(log: &Logger) {
 /// Deletes the contents of a folder. Returns how many items were removed and
 /// skipped. A folder that is itself a link is left alone.
 fn clean_folder(log: &Logger, dir: &Path) -> (usize, usize) {
-    let (mut removed, mut skipped) = (0, 0);
-    match fs::symlink_metadata(dir) {
-        Ok(meta) if meta.is_symlink() => {
+    let opened = cleanup::open_folder(dir).and_then(|folder| Ok((folder.metadata()?, folder)));
+    match opened {
+        Ok((meta, _)) if meta.is_symlink() => {
             log.line(format!("Not cleaned: {} is a link.", dir.display()));
-            return (removed, skipped);
         }
-        Ok(meta) if meta.is_dir() => {}
-        _ => return (removed, skipped),
+        Ok((meta, folder)) if meta.is_dir() => {
+            log.line(format!("Cleaning {}", dir.display()));
+            return cleanup::remove_contents(&folder);
+        }
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => log.line(format!("Could not open {}: {err}", dir.display())),
     }
-
-    log.line(format!("Cleaning {}", dir.display()));
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(err) => {
-            log.line(format!("  could not read it: {err}"));
-            return (removed, skipped);
-        }
-    };
-    for entry in entries.flatten() {
-        let removed_ok = entry
-            .file_type()
-            .map(|ft| remove_entry(&entry.path(), ft))
-            .unwrap_or(false);
-        if removed_ok {
-            removed += 1;
-        } else {
-            skipped += 1;
-        }
-    }
-    (removed, skipped)
+    (0, 0)
 }
 
 /// The configured folders that exist and are not inside a default one.
@@ -383,91 +371,13 @@ fn custom_temp_folders(
         .collect()
 }
 
-/// Deletes a file or a folder tree, as much of it as possible.
-/// Links and junctions are removed themselves; their targets are never touched.
-fn remove_entry(path: &Path, file_type: FileType) -> bool {
-    if file_type.is_symlink() {
-        return fs::remove_file(path).or_else(|_| fs::remove_dir(path)).is_ok();
-    }
-    if file_type.is_dir() {
-        if let Ok(entries) = fs::read_dir(path) {
-            for entry in entries.flatten() {
-                if let Ok(ft) = entry.file_type() {
-                    remove_entry(&entry.path(), ft);
-                }
-            }
-        }
-        return fs::remove_dir(path).is_ok();
-    }
-    remove_file(path)
-}
-
-fn remove_file(path: &Path) -> bool {
-    if fs::remove_file(path).is_ok() {
-        return true;
-    }
-    // Read-only files cannot be deleted until the attribute is cleared.
-    match fs::metadata(path) {
-        Ok(meta) if meta.permissions().readonly() => {
-            let mut permissions = meta.permissions();
-            #[allow(clippy::permissions_set_readonly_false)]
-            permissions.set_readonly(false);
-            fs::set_permissions(path, permissions).is_ok() && fs::remove_file(path).is_ok()
-        }
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn removes_nested_tree_with_read_only_file() {
-        let root = std::env::temp_dir().join(format!("wt_test_{}", std::process::id()));
-        let nested = root.join("a").join("b");
-        fs::create_dir_all(&nested).unwrap();
-        let file = nested.join("ro.txt");
-        fs::write(&file, "x").unwrap();
-        let mut permissions = fs::metadata(&file).unwrap().permissions();
-        permissions.set_readonly(true);
-        fs::set_permissions(&file, permissions).unwrap();
-
-        let ft = fs::symlink_metadata(&root).unwrap().file_type();
-        assert!(remove_entry(&root, ft));
-        assert!(!root.exists());
-    }
-
-    /// An empty folder for one test, deleted at the end.
-    struct TestDir(PathBuf);
-
-    impl TestDir {
-        fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("wt_{name}_{}", std::process::id()));
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_util::{junction, TestDir};
 
     fn test_log() -> Logger {
         Logger::new(std::sync::mpsc::channel().0, eframe::egui::Context::default())
-    }
-
-    /// Creates a junction, which unlike a symlink needs no special rights.
-    fn junction(link: &Path, target: &Path) {
-        let status = std::process::Command::new(system::program("cmd").unwrap())
-            .args(["/c", "mklink", "/J"])
-            .args([link, target])
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success());
     }
 
     #[test]
